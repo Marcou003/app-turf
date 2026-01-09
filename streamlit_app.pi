@@ -1,0 +1,85 @@
+streamlit_app.piimport streamlit as st
+import pandas as pd
+import io
+import json
+
+# Configuration de la page
+st.set_page_config(page_title="App Prono Turf Expert", layout="wide")
+
+st.title("🏇 Analyseur Hippique Professionnel")
+st.write("Collez vos données JSON ci-dessous pour générer le classement stratégique.")
+
+# Zone de saisie des données
+raw_input = st.text_area("👉 Collez le prompt de données ici :", height=300)
+
+def calculer_score_expert(row):
+    """Calcule le score de chaque cheval selon vos règles métier."""
+    score = 50  # Note de départ
+    
+    # Règle 1 : Ferrure (Priorité D4)
+    if row['Ferrure'] == 'D4': 
+        score += 25
+    elif row['Ferrure'] in ['PA-DP', 'DP']: 
+        score += 15
+        
+    # Règle 2 : Position de départ (Vitesse Autostart)
+    if int(row['N°']) <= 8: 
+        score += 10
+        
+    # Règle 3 : Signaux de forme (Notes secrètes)
+    signaux_positifs = ['VICTOIRE', 'IMPRESSION_VISUELLE', 'COURAGE']
+    if row['Signal_Tactique'] in signaux_positifs:
+        score += 15
+    elif row['Signal_Tactique'] == 'PARCOURS_DIFFICILE':
+        score += 5
+        
+    # Règle 4 : Classe pure (ELO)
+    # On ajoute des points si le cheval est au-dessus de la moyenne (1500)
+    score += (row['ELO_C'] - 1500) / 10
+    
+    # Règle 5 : Forme Mentale
+    if row['Forme_Mentale'] == 'HAUSSE':
+        score += 10
+    elif row['Forme_Mentale'] == 'BAISSE':
+        score -= 10
+        
+    return round(score, 1)
+
+# Traitement des données
+if raw_input:
+    try:
+        # Analyse du texte collé
+        data = json.loads(raw_input)
+        csv_str = data['data_source']['csv_clean']
+        df = pd.read_csv(io.StringIO(csv_str), sep=';')
+        
+        # Calcul des scores
+        df['Score_Expert'] = df.apply(calculer_score_expert, axis=1)
+        
+        # Tri du tableau (le meilleur en haut)
+        df_final = df.sort_values(by='Score_Expert', ascending=False)
+        
+        # Affichage du Top 3 en gros
+        st.subheader("🏆 Les 3 Meilleurs Pronos")
+        top_3 = df_final.head(3)
+        cols = st.columns(3)
+        for i, (index, row) in enumerate(top_3.iterrows()):
+            cols[i].metric(label=f"Position {i+1}", value=row['Cheval'], delta=f"{row['Score_Expert']} pts")
+
+        # Affichage du tableau complet
+        st.subheader("📊 Détail de l'Analyse")
+        colonnes_affichage = ['N°', 'Cheval', 'Ferrure', 'Signal_Tactique', 'Cote', 'Score_Expert']
+        st.dataframe(df_final[colonnes_affichage], use_container_width=True)
+        
+        # Bouton de téléchargement
+        csv_data = df_final[colonnes_affichage].to_csv(index=False).encode('utf-8')
+        st.download_button(
+            label="📥 Télécharger ce pronostic (Excel/CSV)",
+            data=csv_data,
+            file_name="mon_pronostic_turf.csv",
+            mime='text/csv',
+        )
+
+    except Exception as e:
+        st.error(f"⚠️ Erreur : Assurez-vous de bien copier TOUT le texte (du début '{{' à la fin '}}').")
+        st.info("Vérifiez que le format est bien du JSON.")
